@@ -39,14 +39,26 @@ button:focus-visible{outline:3px solid var(--cool);outline-offset:3px}
 #admp button{font-size:14px;padding:6px 12px}
 #admp input[type=password]{font:inherit;padding:6px;border-radius:6px;border:1px solid #3a4a9a;background:#0d1330;color:#fff}
 #adlock,#adctl{display:flex;flex-direction:column;gap:8px}
+#dashbtn,#pausebtn,#blessbtn{display:none;position:absolute;z-index:6;border-radius:50%;align-items:center;justify-content:center;border:2px solid rgba(255,255,255,.6);background:rgba(76,201,240,.25);color:#fff;font:inherit;font-size:14px;padding:0;touch-action:none}
+#dashbtn{right:22px;bottom:70px;width:84px;height:84px;font-size:16px}
+#pausebtn{right:42px;bottom:168px;width:44px;height:44px}
+#blessbtn{right:118px;bottom:80px;width:64px;height:64px;font-size:15px;background:rgba(255,209,102,.25)}
+body.touch.playing #dashbtn,body.touch.playing #pausebtn,body.touch.playing #blessbtn{display:flex}
+#rot{display:none;position:fixed;inset:0;z-index:99;background:#070b1f;color:#fff;align-items:center;justify-content:center;font-size:22px;text-align:center;padding:20px}
+@media (orientation:portrait) and (pointer:coarse){#rot{display:flex}}
+@media (max-height:520px){#overlay{gap:6px;padding:8px;overflow-y:auto;justify-content:flex-start;touch-action:pan-y}#overlay h1{font-size:24px}#overlay p{font-size:12px;line-height:1.3}#name{font-size:14px;padding:4px 8px}#modes button{font-size:13px;padding:5px 10px}#lvsel button{font-size:13px}button#go{font-size:16px;padding:8px 24px}#hud{font-size:14px}#board{font-size:9px;width:120px;padding:4px;top:70px;transform:none;opacity:.75}#adm{bottom:6px}}
 #giveup{position:absolute;right:12px;bottom:12px;z-index:6;font-size:14px;padding:6px 12px;background:rgba(27,36,87,.9);color:#e8ecff;border:1px solid #3a4a9a}
 #board .r .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
+<div id="rot">📱 หมุนจอเป็นแนวนอนเพื่อเล่น</div>
 <div id="wrap">
 <canvas id="c"></canvas>
 <div id="board"></div>
+<button id="dashbtn" tabindex="-1">DASH</button>
+<button id="blessbtn" tabindex="-1" aria-label="blessing">พร</button>
+<button id="pausebtn" tabindex="-1" aria-label="pause">⏸</button>
 <button id="giveup" class="hide" tabindex="-1">🏳 ยอมแพ้</button>
 <div id="hud"><span>คะแนน <b id="sc">0</b></span><span>ด่าน <b id="lv">1</b></span><span id="li" style="font-size:22px;letter-spacing:2px"></span></div>
 <div id="overlay">
@@ -81,19 +93,26 @@ let state='menu',score,level,lives,player,bullets,enemies,ebullets,parts,items,s
 const keys={};let target=null;
 let mode='normal',champ=null,lastMe=null;
 const admin={on:false,hp:true,dmg:100,spd:100};
-let combo=0,comboT=0,banner=0,bannerTxt='',paused=false,best=0,board=[],selLevel=1,lvBase=0,lvTime=0,lastT=0,buff={shield:0,speed:0,atk:0};
+let combo=0,comboT=0,banner=0,bannerTxt='',paused=false,best=0,board=[],selLevel=1,lvBase=0,lvTime=0,lastT=0,buff={shield:0,speed:0,atk:0,bless:0};
 function renderBoard(me){
   let h='<h3>🏆 10 อันดับสูงสุด</h3>';
   const rows=champ?[champ,...board.slice(0,9)]:board.slice(0,10);for(let i=0;i<10;i++){const r=rows[i];h+='<div class="r'+(r&&r===me?' me':'')+(r&&r===champ?' ch':'')+'"><span class="nm">'+(i+1)+'. '+(r&&r===champ?'👑 ':'')+(r?r.name.replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';')+(r.ok&&r!==champ?' ✓':''):'-')+'</span><span>'+(r?r.score:'')+'</span><span>'+(r?r.tag:'')+'</span></div>'}
   $('board').innerHTML=h;
 }
-let wantDash=false;
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;keys[e.key.toLowerCase()]=true;if(e.key===' '){e.preventDefault();if(!e.repeat)wantDash=true}});
+let wantDash=false,wantBless=false,blessCd=0,blessFx=0;
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key.toLowerCase()==='e'&&!e.repeat&&state==='play'&&!paused)wantBless=true;keys[e.key.toLowerCase()]=true;if(e.key===' '){e.preventDefault();if(!e.repeat)wantDash=true}});
 addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
 function pt(e){const r=cv.getBoundingClientRect();const p=e.touches?e.touches[0]:e;return{x:p.clientX-r.left,y:p.clientY-r.top}}
 // ---- เสียงเอฟเฟกต์ (WebAudio สร้างเสียงเอง ไม่ต้องใช้ไฟล์) ----
+let joy={on:false,x:0,y:0,bx:0,by:0,id:null},touchMode=false,lastTouch=0;
+addEventListener('touchstart',()=>{touchMode=true;lastTouch=Date.now();document.body.classList.add('touch')},{passive:true});
+function tpos(t){const r=cv.getBoundingClientRect();return{x:t.clientX-r.left,y:t.clientY-r.top}}
+cv.addEventListener('touchstart',e=>{for(const t of e.changedTouches){if(joy.id===null){const q=tpos(t);joy={on:true,x:0,y:0,bx:q.x,by:q.y,id:t.identifier}}}e.preventDefault()},{passive:false});
+cv.addEventListener('touchmove',e=>{for(const t of e.changedTouches){if(t.identifier===joy.id){const q=tpos(t);let dx=q.x-joy.bx,dy=q.y-joy.by;const d=Math.hypot(dx,dy),m=50;if(d>m){joy.bx+=dx/d*(d-m);joy.by+=dy/d*(d-m);dx=dx/d*m;dy=dy/d*m}joy.x=dx/m;joy.y=dy/m}}e.preventDefault()},{passive:false});
+const tend=e=>{for(const t of e.changedTouches)if(t.identifier===joy.id){joy={on:false,x:0,y:0,bx:0,by:0,id:null}}};
+cv.addEventListener('touchend',tend);cv.addEventListener('touchcancel',tend);
 let aim={x:innerWidth/2,y:0};
-addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect();aim={x:e.clientX-r.left,y:e.clientY-r.top}});
+addEventListener('mousemove',e=>{if(Date.now()-lastTouch<800)return;touchMode=false;const r=cv.getBoundingClientRect();aim={x:e.clientX-r.left,y:e.clientY-r.top}});
 let AC=null,muted=false;
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const k=e.key.toLowerCase();if(k==='m')muted=!muted;if(k==='p'&&state==='play')paused=!paused});
 function sfx(k){
@@ -110,13 +129,14 @@ function sfx(k){
   else if(k==='boss'){tone('sawtooth',90,60,.9,.12);tone('sawtooth',95,55,.9,.12)}
   else if(k==='over'){tone('sawtooth',400,60,1.1,.14)}
   else if(k==='dash'){noise(.12,.08);tone('sine',300,900,.12,.06)}
+  else if(k==='bless'){tone('sine',400,1200,.5,.12);tone('sine',600,1800,.5,.1,.1);noise(.3,.1)}
   else if(k==='start'){tone('square',400,800,.12,.06);tone('square',600,1200,.15,.06,.1)}
 }
 
 stars=Array.from({length:90},()=>({x:Math.random(),y:Math.random(),s:Math.random()*2+.5}));
 
 function reset(){
-  score=0;level=mode==='normal'?selLevel:1;lvBase=0;lvTime=0;lives=5;t=0;combo=0;comboT=0;banner=100;bannerTxt='ด่าน '+level;paused=false;buff={shield:0,speed:0,atk:0};lastT=0;spawnT=0;shake=0;boss=null;
+  score=0;level=mode==='normal'?selLevel:1;lvBase=0;lvTime=0;lives=5;t=0;combo=0;comboT=0;banner=100;bannerTxt='ด่าน '+level;paused=false;buff={shield:0,speed:0,atk:0,bless:0};lastT=0;blessCd=0;blessFx=0;wantBless=false;spawnT=0;shake=0;boss=null;
   player={x:W/2,y:H-90,w:34,h:40,cd:0,power:1,inv:90,dash:0,dnext:0,dx:0,dy:0};
   bullets=[];enemies=[];ebullets=[];parts=[];items=[];
   upd();
@@ -126,6 +146,14 @@ function upd(){$('sc').textContent=score;$('lv').textContent=level;$('li').inner
 function boom(x,y,c,n=18){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=Math.random()*4+1;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:30+Math.random()*20,c})}}
 
 function mv(){return 1+.2*(level-1)}
+function useBless(){
+  blessCd=60000;blessFx=40;shake=16;sfx('bless');
+  enemies.forEach(e=>{if(e.type!==3){boom(e.x,e.y,'#ffd166',14);score+=Math.round(e.pts*mult())}});
+  enemies=enemies.filter(e=>e.type===3);
+  ebullets.forEach(b=>boom(b.x,b.y,'#ffd166',2));
+  ebullets=[];
+  lives=5;buff.shield=Math.max(buff.shield,10000);buff.bless=10000;upd();
+}
 function bossAt(){return mode==='rush'?3000:30000}
 const MODES=[['normal','ปกติ','เลือกด่านเริ่มได้ ผ่านด่าน 10 จบเกม'],['story','ผจญภัย 1–10','เล่นตั้งแต่ด่าน 1 ไม่ข้ามด่าน ผ่านครบคนแรกขึ้นอันดับ 1'],['rush','บอสรัช','สู้บอสทั้ง 10 ตัวต่อเนื่อง ไม่มีศัตรูทั่วไป']];
 function buildModes(){const d=$('modes');d.innerHTML='';MODES.forEach(([k,l])=>{const b=document.createElement('button');b.textContent=l;if(k===mode)b.className='on';b.onclick=()=>{mode=k;buildModes()};d.appendChild(b)});$('mdesc').textContent=MODES.find(m=>m[0]===mode)[2];$('lvlab').classList.toggle('hide',mode!=='normal');$('lvsel').classList.toggle('hide',mode!=='normal')}
@@ -133,7 +161,7 @@ function mult(){return 1+Math.min(3,Math.floor(combo/5)*.5)}
 function pickItem(){const r=Math.random();return r<.15?'l':r<.35?'p':r<.55?'s':r<.78?'v':'a'}
 function buildSel(){const d=$('lvsel');d.innerHTML='';for(let i=1;i<=10;i++){const b=document.createElement('button');b.textContent=i;if(i===selLevel)b.className='on';b.onclick=()=>{selLevel=i;buildSel()};d.appendChild(b)}}
 function fire(x,y,a,base,spd,r,step=.22){
-  const n=Math.min(base+level-1,15),s=spd*(1+.08*(level-1));
+  const n=Math.min(base+level-1,15),s=spd*(1+.05*(level-1));
   for(let i=0;i<n;i++){const aa=a+(i-(n-1)/2)*step;ebullets.push({x,y,vx:Math.cos(aa)*s,vy:Math.sin(aa)*s,r})}
 }
 function spawn(){
@@ -146,7 +174,7 @@ function spawn(){
 function bossAtk(e,p){
   if(e.y<90)return;
   if(e.pat===undefined){e.pat=-1;e.pt=50;e.dur=0;e.last=-1;e.el=0}
-  const rage=e.hp<e.max*.5,sp=1+.08*(level-1);
+  const rage=e.hp<e.max*.5,sp=1+.05*(level-1);
   if(rage&&!e.raged){e.raged=true;banner=90;bannerTxt='🔥 บอสโกรธ!';shake=12;sfx('boss')}
   const bs=(a,spd,r,x,y)=>{const s=(spd||3.5)*sp;ebullets.push({x:x===undefined?e.x:x,y:y===undefined?e.y+30:y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:r||6})};
   const aim=Math.atan2(p.y-(e.y+30),p.x-e.x);
@@ -193,7 +221,7 @@ function hurt(){
 }
 function win(){end(true);sfx('item');const first=lastMe&&lastMe===champ;$('ttl').textContent=first?'👑 ผ่านครบ 10 ด่านเป็นคนแรก!':mode==='rush'?'🏆 บอสรัชสำเร็จ!':'🏆 ชนะแล้ว! ผ่านครบ 10 ด่าน';$('msg').textContent=(first?'คุณขึ้นอันดับ 1 บนกระดานแล้ว — ':'')+'คะแนนของคุณ '+score+' — คะแนนสูงสุด '+best}
 function end(won){
-  state='over';sfx('over');$('giveup').classList.add('hide');if(score>best)best=score;
+  state='over';sfx('over');$('giveup').classList.add('hide');document.body.classList.remove('playing');if(score>best)best=score;
   let me=null;if(score>0){me={score,level,tag:mode==='rush'?'รัช '+level:'ด่าน '+level,ok:!!won&&mode==='story'&&!admin.on,name:($('name').value.trim()||'ผู้เล่น').slice(0,12)+(admin.on?' ⚙':'')};if(me.ok&&!champ)champ=me;else{board.push(me);board.sort((a,b)=>b.score-a.score);board=board.slice(0,10)}}
   lastMe=me;renderBoard(me);
   $('ttl').textContent='เกมจบ';
@@ -204,12 +232,14 @@ function end(won){
 
 function update(){
   t++;
-  const nowT=performance.now(),dt=Math.min(50,nowT-(lastT||nowT));lastT=nowT;lvTime+=dt;for(const k in buff)if(buff[k]>0)buff[k]-=dt;
+  const nowT=performance.now(),dt=Math.min(50,nowT-(lastT||nowT));lastT=nowT;lvTime+=dt;if(blessCd>0)blessCd-=dt;for(const k in buff)if(buff[k]>0)buff[k]-=dt;
   const p=player,sp=6*(buff.speed>0?1.5:1)*admin.spd/100*(1+.05*(level-1));if(comboT>0)comboT--;else combo=0;if(banner>0)banner--;
+  if(wantBless){wantBless=false;if(blessCd<=0)useBless()}
+  if(touchMode){let nb=null,nd=1e9;for(const q of enemies){const d=Math.hypot(q.x-p.x,q.y-p.y);if(q.y>-10&&d<nd){nd=d;nb=q}}aim=nb?{x:nb.x,y:nb.y}:{x:p.x,y:p.y-200}}
   if(wantDash){
     wantDash=false;
-    const dx=(keys['d']?1:0)-(keys['a']?1:0),dy=(keys['s']?1:0)-(keys['w']?1:0);
-    if((dx||dy)&&performance.now()>=p.dnext){const l=Math.hypot(dx,dy);p.dx=dx/l;p.dy=dy/l;p.dash=8;p.inv=Math.max(p.inv,14);p.dnext=performance.now()+500;sfx('dash')}
+    const dx=(keys['d']?1:0)-(keys['a']?1:0)+(joy.on?joy.x:0),dy=(keys['s']?1:0)-(keys['w']?1:0)+(joy.on?joy.y:0);
+    if(Math.hypot(dx,dy)>.3&&performance.now()>=p.dnext){const l=Math.hypot(dx,dy);p.dx=dx/l;p.dy=dy/l;p.dash=8;p.inv=Math.max(p.inv,14);p.dnext=performance.now()+500;sfx('dash')}
   }
   if(p.dash>0){p.dash--;const qx=p.x,qy=p.y;p.x+=p.dx*20;p.y+=p.dy*20;boom(p.x,p.y,'#4cc9f0',3);
     const vx=p.x-qx,vy=p.y-qy,l=vx*vx+vy*vy;
@@ -219,6 +249,7 @@ function update(){
   if(keys['d'])p.x+=sp;
   if(keys['w'])p.y-=sp;
   if(keys['s'])p.y+=sp;
+  if(joy.on){p.x+=joy.x*sp;p.y+=joy.y*sp}
   if(target){p.x+=(target.x-p.x)*.25;p.y+=(target.y-p.y)*.25}
   p.x=Math.max(20,Math.min(W-20,p.x));p.y=Math.max(60,Math.min(H-30,p.y));
   if(buff.speed>0&&(keys['a']||keys['d']||keys['w']||keys['s']))parts.push({x:p.x,y:p.y+8,vx:(Math.random()-.5),vy:1+Math.random(),l:20,c:'#ffe066'});
@@ -255,7 +286,7 @@ function update(){
     enemies.forEach(e=>{
       if(b.dead||e.dead)return;
       if(hit({x:b.x,y:b.y,w:6,h:14},e)){
-        b.dead=true;e.hp-=(buff.atk>0?(e.type===3?2:1e9):1)*admin.dmg/100;e.flash=4;sfx('hit');boom(b.x,b.y,'#ffb020',3);
+        b.dead=true;e.hp-=(buff.atk>0?(e.type===3?2:1e9):1)*(buff.bless>0?2:1)*admin.dmg/100;e.flash=4;sfx('hit');boom(b.x,b.y,'#ffb020',3);
         if(e.hp<=0){
           e.dead=true;combo++;comboT=150;score+=Math.round(e.pts*mult());sfx(e.type===3?'bigboom':'boom');boom(e.x,e.y,e.type===3?'#ff4d6d':'#ffb020',e.type===3?60:16);
           if(e.type===3){boss=null;if(level>=10){win()}else{level++;shake=20;lvTime=0;banner=150;bannerTxt='ด่าน '+level}items.push({x:e.x,y:e.y,type:'p',vy:2});if(mode==='rush'){items.push({x:e.x-40,y:e.y,type:'l',vy:2});items.push({x:e.x+40,y:e.y,type:pickItem(),vy:2})}}
@@ -367,10 +398,14 @@ function draw(){
     ctx.save();ctx.translate(p.x,p.y);ctx.rotate(ang+Math.PI/2);ctx.fillStyle='#ffb020';ctx.beginPath();ctx.moveTo(-5,14);ctx.lineTo(0,24+Math.random()*8);ctx.lineTo(5,14);ctx.fill();ctx.restore();
   }
   if(buff.shield>0&&(buff.shield>1500||Math.floor(t/5)%2===0)){ctx.strokeStyle='rgba(111,227,255,'+(.6+Math.sin(t/6)*.2)+')';ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x,p.y,30,0,6.28);ctx.stroke();ctx.fillStyle='rgba(111,227,255,.12)';ctx.fill()}
-  let by=56;[['shield','🛡','#6fe3ff'],['speed','⚡','#ffe066'],['atk','⚔','#ff8a5c']].forEach(([k,ic,c])=>{if(buff[k]>0){ctx.fillStyle=c;ctx.font='bold 16px sans-serif';ctx.textAlign='right';ctx.fillText(ic+' '+(buff[k]/1000).toFixed(1)+'s',W-14,by);by+=22}});
+  let by=56;[['shield','🛡','#6fe3ff'],['speed','⚡','#ffe066'],['bless','✨','#ffd166'],['atk','⚔','#ff8a5c']].forEach(([k,ic,c])=>{if(buff[k]>0){ctx.fillStyle=c;ctx.font='bold 16px sans-serif';ctx.textAlign='right';ctx.fillText(ic+' '+(buff[k]/1000).toFixed(1)+'s',W-14,by);by+=22}});
   const cdLeft=p.dnext-performance.now();
   if(cdLeft>0){ctx.fillStyle='rgba(255,255,255,.2)';ctx.fillRect(p.x-16,p.y+30,32,3);ctx.fillStyle='#4cc9f0';ctx.fillRect(p.x-16,p.y+30,32*(1-cdLeft/500),3)}
   parts.forEach(q=>{ctx.globalAlpha=q.l/50;ctx.fillStyle=q.c;ctx.fillRect(q.x,q.y,3,3)});
+  if(joy.on){ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=3;ctx.beginPath();ctx.arc(joy.bx,joy.by,50,0,6.28);ctx.stroke();ctx.fillStyle='rgba(255,255,255,.35)';ctx.beginPath();ctx.arc(joy.bx+joy.x*45,joy.by+joy.y*45,22,0,6.28);ctx.fill()}
+  if(blessFx>0){ctx.fillStyle='rgba(255,209,102,'+blessFx/60+')';ctx.fillRect(-20,-20,W+40,H+40);blessFx--}
+  ctx.textAlign='left';ctx.fillStyle=blessCd>0?'rgba(255,255,255,.55)':'#ffd166';ctx.font='bold 15px sans-serif';ctx.fillText(blessCd>0?'✨ พร '+Math.ceil(blessCd/1000)+' วิ':'✨ พร พร้อมแล้ว! กด E',14,H-14);
+  const bl=blessCd>0?String(Math.ceil(blessCd/1000)):'พร';if($('blessbtn').textContent!==bl)$('blessbtn').textContent=bl;
   ctx.globalAlpha=1;ctx.textAlign='center';
   if(!boss&&lvTime<bossAt()){ctx.fillStyle='rgba(255,255,255,.6)';ctx.font='14px sans-serif';ctx.fillText('บอสมาในอีก '+Math.ceil((bossAt()-lvTime)/1000)+' วินาที',W/2,84)}
   if(combo>1){ctx.fillStyle='#ffb020';ctx.font='bold 20px sans-serif';ctx.fillText('คอมโบ '+combo+'  x'+mult().toFixed(1),W/2,60)}
@@ -385,7 +420,7 @@ function loop(){
   draw();
   requestAnimationFrame(loop);
 }
-$('go').onclick=()=>{$('name').blur();$('giveup').classList.remove('hide');if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();reset();sfx('start');state='play';$('overlay').classList.add('hide')};
+$('go').onclick=()=>{$('name').blur();document.body.classList.add('playing');$('giveup').classList.remove('hide');if(!AC)AC=new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();reset();sfx('start');state='play';$('overlay').classList.add('hide')};
 $('adm').onclick=()=>$('admp').classList.toggle('hide');
 $('pwok').onclick=()=>{if($('pw').value==='godmode'){admin.on=true;$('adlock').classList.add('hide');$('adctl').classList.remove('hide')}else $('pwmsg').textContent='รหัสผ่านไม่ถูกต้อง'};
 $('pw').addEventListener('keydown',e=>{if(e.key==='Enter')$('pwok').click()});
@@ -394,6 +429,10 @@ $('addmg').oninput=e=>{admin.dmg=+e.target.value;$('dv').textContent=admin.dmg};
 $('adspd').oninput=e=>{admin.spd=+e.target.value;$('sv').textContent=admin.spd};
 $('adreset').onclick=()=>{admin.hp=true;admin.dmg=admin.spd=100;$('adhp').checked=true;$('addmg').value=100;$('adspd').value=100;$('dv').textContent=100;$('sv').textContent=100};
 {const gb=$('giveup');let gu=0;gb.onclick=()=>{gb.blur();if(state!=='play')return;if(!gu){gu=1;gb.textContent='กดอีกครั้งเพื่อยืนยัน';setTimeout(()=>{gu=0;gb.textContent='🏳 ยอมแพ้'},2500)}else{gu=0;gb.textContent='🏳 ยอมแพ้';end();$('ttl').textContent='🏳 ยอมแพ้'}}}
+$('dashbtn').addEventListener('pointerdown',e=>{wantDash=true;e.preventDefault()});
+$('blessbtn').addEventListener('pointerdown',e=>{if(state==='play'&&!paused)wantBless=true;e.preventDefault()});
+$('pausebtn').addEventListener('pointerdown',e=>{if(state==='play')paused=!paused;e.preventDefault()});
+if(matchMedia('(pointer:coarse)').matches){touchMode=true;document.body.classList.add('touch')}
 reset();state='menu';renderBoard();buildSel();buildModes();loop();
 </script>
 </body>
